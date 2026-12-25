@@ -80,6 +80,30 @@ export function CampaignStatusBadge({
       </div>
     );
   }
+  if (status === "sending") {
+    return (
+      <div className="inline-flex items-center gap-1.5 text-[13px] text-[#111827]">
+        <span className="h-2 w-2 rounded-full bg-[#5e6bfa] animate-pulse shrink-0" />
+        <span>Sending</span>
+      </div>
+    );
+  }
+  if (status === "paused") {
+    return (
+      <div className="inline-flex items-center gap-1.5 text-[13px] text-[#b45309]">
+        <span className="h-2 w-2 rounded-full bg-[#f59e0b] shrink-0" />
+        <span>Paused</span>
+      </div>
+    );
+  }
+  if (status === "failed") {
+    return (
+      <div className="inline-flex items-center gap-1.5 text-[13px] text-[#b91c1c]">
+        <span className="h-2 w-2 rounded-full bg-[#ef4444] shrink-0" />
+        <span>Failed</span>
+      </div>
+    );
+  }
   return (
     <div className="inline-flex items-center gap-1.5 text-[13px] text-[#b45309]">
       <span className="h-2 w-2 rounded-full bg-[#f59e0b] shrink-0" />

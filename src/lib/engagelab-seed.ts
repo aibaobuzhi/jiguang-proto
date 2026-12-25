@@ -1,6 +1,7 @@
 import { EngageLabState } from "./engagelab-types";
+import { V2_CAMPAIGNS, V2_CHANNELS, V2_SEGMENTS } from "./engagelab-seed-v2";
 
-export const STORAGE_KEY = "engagelab-campaign-clone-v1";
+export const STORAGE_KEY = "engagelab-campaign-clone-v2";
 
 export const CHANNEL_TYPES = [
   { id: "Telegram Bot", label: "Telegram Bot", available: true },
@@ -58,6 +59,18 @@ export const INITIAL_SEED: EngageLabState = {
       avatarLetter: "Q",
       webhookUrl: "https://engagelab-consoles.qa.jpushoa.com/webhooks/tg/qa-4",
       createdAt: "2026-11-18 10:12",
+      starsBalance: 128400,
+      followersTotal: 86,
+      followers7d: 4,
+      unsubscribed: 3,
+      blocked: 1,
+      unitPrice: "Free / 30 msg/s",
+      usedByProducts: ["Campaign", "LiveDesk", "MA"],
+      unsubscribeEnabled: true,
+      unsubscribeReply: "You have unsubscribed from marketing messages. Reply /start to opt in again.",
+      testRecipients: ["@julie_qa_test"],
+      monthlyActiveConfirmed: false,
+      paidBroadcastEnabled: false,
     },
     {
       id: "ch-qa-5",
@@ -126,7 +139,15 @@ export const INITIAL_SEED: EngageLabState = {
       avatarLetter: "J",
       webhookUrl: "https://engagelab-consoles.qa.jpushoa.com/webhooks/tg/julie-ios",
       createdAt: "2026-12-19 11:30",
+      starsBalance: null,
+      followersTotal: 1,
+      followers7d: 0,
+      unsubscribed: 0,
+      blocked: 0,
+      unitPrice: "Free / 30 msg/s",
+      usedByProducts: ["Campaign"],
     },
+    ...V2_CHANNELS,
   ],
   segments: [
     { id: "seg-sent", name: "sent事件", count: 0, description: "Users who triggered sent event" },
@@ -137,8 +158,10 @@ export const INITIAL_SEED: EngageLabState = {
     { id: "seg-cross", name: "QA-分群真实续测-跨组或两真实用户-1792230537196", count: 2, description: "Cross-group real TG test users" },
     { id: "seg-pmtest", name: "PMtest", count: 2, description: "PM internal QA test users" },
     { id: "seg-ma", name: "qa环境-MA测试", count: 128, description: "QA marketing automation test audience" },
+    ...V2_SEGMENTS,
   ],
   campaigns: [
+    ...V2_CAMPAIGNS,
     {
       id: "170",
       code: "CP27107080",

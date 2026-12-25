@@ -12,17 +12,30 @@ import {
   ChevronLeft,
   ChevronRight,
   Calendar as CalendarIcon,
+  ChevronDown,
 } from "lucide-react";
 import { useEngageLabStore } from "@/lib/engagelab-store";
 import { CampaignStatusBadge, TelegramPlaneIcon } from "@/components/status-badge";
 import { CreateCampaignDrawer } from "@/components/create-campaign-drawer";
 import { Campaign, ScheduleMode } from "@/lib/engagelab-types";
+import { campaignEditHref, isOmnichannel, uniqueChannelTypes } from "@/lib/engagelab-omni";
+import { CampaignKindBadge, ChannelIcon } from "@/components/channel-icons";
 
 type StatusTab = "all" | "needs_attention" | "in_progress" | "scheduled" | "drafts" | "ended";
 
 export default function CampaignListPage() {
   const router = useRouter();
-  const { state, copyCampaign, deleteCampaign, showToast } = useEngageLabStore();
+  const {
+    state,
+    copyCampaign,
+    deleteCampaign,
+    showToast,
+    pauseCampaign,
+    resumeCampaign,
+    stopCampaign,
+    retryCampaign,
+    cancelSchedule,
+  } = useEngageLabStore();
 
   const [activeTab, setActiveTab] = useState<StatusTab>("all");
   const [search, setSearch] = useState("");
@@ -38,6 +51,8 @@ export default function CampaignListPage() {
   const [goToInput, setGoToInput] = useState("");
   const [openMoreId, setOpenMoreId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [kindFilter, setKindFilter] = useState<"all" | "single" | "omnichannel">("all");
+  const [expandedIds, setExpandedIds] = useState<string[]>([]);
 
   const allTags = useMemo(() => {
     const s = new Set<string>();
@@ -75,7 +90,14 @@ export default function CampaignListPage() {
           }
         }
         if (selectedTag !== "all" && !c.tags.includes(selectedTag)) return false;
-        if (selectedChannel !== "all" && c.channelId !== selectedChannel) return false;
+        if (kindFilter === "single" && isOmnichannel(c)) return false;
+        if (kindFilter === "omnichannel" && !isOmnichannel(c)) return false;
+        if (selectedChannel !== "all") {
+          const used = isOmnichannel(c)
+            ? (c.steps ?? []).some((s) => s.channelId === selectedChannel)
+            : c.channelId === selectedChannel;
+          if (!used) return false;
+        }
         if (scheduleFilter !== "all" && c.scheduleMode !== scheduleFilter) return false;
         if (dateFrom && c.createdAt.slice(0, 10) < dateFrom) return false;
         if (dateTo && c.createdAt.slice(0, 10) > dateTo) return false;
@@ -86,7 +108,7 @@ export default function CampaignListPage() {
         if (sortBy === "created") return b.createdAt.localeCompare(a.createdAt);
         return b.updatedAt.localeCompare(a.updatedAt);
       });
-  }, [state.campaigns, activeTab, search, selectedTag, selectedChannel, scheduleFilter, dateFrom, dateTo, sortBy]);
+  }, [state.campaigns, activeTab, search, selectedTag, selectedChannel, scheduleFilter, dateFrom, dateTo, sortBy, kindFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -204,6 +226,20 @@ export default function CampaignListPage() {
                 {t}
               </option>
             ))}
+          </select>
+
+          <select
+            aria-label="Filter by campaign type"
+            value={kindFilter}
+            onChange={(e) => {
+              setKindFilter(e.target.value as typeof kindFilter);
+              setPage(1);
+            }}
+            className="rounded-lg border border-[#e5e7eb] bg-white px-2 py-1.5 text-[12.5px] text-[#374151] focus:border-[#5e6bfa] focus:outline-none"
+          >
+            <option value="all">All types</option>
+            <option value="single">Single-channel</option>
+            <option value="omnichannel">Omnichannel</option>
           </select>
 
           {/* All channels */}
@@ -331,20 +367,39 @@ export default function CampaignListPage() {
                 const chName = getChannelName(c.channelId);
                 const audienceLabel = getAudienceLabel(c);
                 const isDraft = c.status === "draft";
+                const omni = isOmnichannel(c);
+                const expanded = expandedIds.includes(c.id);
                 return (
+                  <React.Fragment key={c.id}>
                   <tr
-                    key={c.id}
                     className="hover:bg-[#fafbff] transition-colors group"
                   >
                     {/* Name + copyable ID */}
                     <td className="py-3 pl-4 pr-3">
+                      <div className="flex items-start gap-1.5">
+                        {omni && (
+                          <button
+                            type="button"
+                            aria-label="Expand steps"
+                            onClick={() =>
+                              setExpandedIds((prev) =>
+                                prev.includes(c.id) ? prev.filter((id) => id !== c.id) : [...prev, c.id]
+                              )
+                            }
+                            className="mt-0.5 text-[#6b7280]"
+                          >
+                            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? "" : "-rotate-90"}`} />
+                          </button>
+                        )}
+                        <div>
                       <Link
-                        href={isDraft ? `/campaign/${c.id}/edit` : `/campaign/${c.id}`}
+                        href={isDraft ? campaignEditHref(c) : `/campaign/${c.id}`}
                         className="font-medium text-[#111827] hover:text-[#5e6bfa] transition-colors line-clamp-1"
                       >
                         {c.name}
                       </Link>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#9ca3af]">
+                        <CampaignKindBadge kind={c.kind} />
                         <span>{c.code}</span>
                         <button
                           type="button"
@@ -355,6 +410,8 @@ export default function CampaignListPage() {
                           <Copy className="h-3 w-3" />
                         </button>
                       </div>
+                        </div>
+                      </div>
                     </td>
 
                     {/* Status */}
@@ -364,7 +421,21 @@ export default function CampaignListPage() {
 
                     {/* Channel & audience */}
                     <td className="py-3 px-3">
-                      {chName ? (
+                      {omni ? (
+                        <div className="flex flex-col">
+                          <div className="inline-flex items-center gap-1 text-[13px] text-[#1f2937]">
+                            {uniqueChannelTypes(c).map((t) => (
+                              <ChannelIcon key={t} type={t} className="h-3.5 w-3.5" />
+                            ))}
+                            <span className="truncate max-w-[160px]">
+                              {uniqueChannelTypes(c).length} channel{uniqueChannelTypes(c).length === 1 ? "" : "s"} · {(c.steps ?? []).length} step{(c.steps ?? []).length === 1 ? "" : "s"}
+                            </span>
+                          </div>
+                          <span className="text-[11.5px] text-[#9ca3af] truncate max-w-[175px]">
+                            {audienceLabel}
+                          </span>
+                        </div>
+                      ) : chName ? (
                         <div className="flex flex-col">
                           <div className="inline-flex items-center gap-1.5 text-[13px] text-[#1f2937]">
                             <TelegramPlaneIcon className="h-3.5 w-3.5 shrink-0" />
@@ -423,7 +494,7 @@ export default function CampaignListPage() {
                       {isDraft ? (
                         <div className="flex items-center gap-2.5 text-[12.5px] relative">
                           <Link
-                            href={`/campaign/${c.id}/edit`}
+                            href={campaignEditHref(c)}
                             className="text-[#5e6bfa] hover:text-[#4c58e8] font-medium"
                           >
                             Edit
@@ -459,18 +530,48 @@ export default function CampaignListPage() {
                           )}
                         </div>
                       ) : (
-                        <div className="flex items-center gap-3 text-[12.5px]">
+                        <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
                           <Link
                             href={`/campaign/${c.id}`}
                             className="text-[#5e6bfa] hover:text-[#4c58e8] font-medium"
                           >
                             Report
                           </Link>
+                          {(c.status === "scheduled" || c.status === "paused") && (
+                            <Link href={campaignEditHref(c)} className="text-[#5e6bfa] font-medium">
+                              Edit
+                            </Link>
+                          )}
+                          {c.status === "scheduled" && (
+                            <button type="button" onClick={() => cancelSchedule(c.id)} className="text-[#6b7280]">
+                              Cancel
+                            </button>
+                          )}
+                          {c.status === "in_progress" && (
+                            <button type="button" onClick={() => pauseCampaign(c.id)} className="text-[#6b7280]">
+                              Pause
+                            </button>
+                          )}
+                          {c.status === "paused" && (
+                            <button type="button" onClick={() => resumeCampaign(c.id)} className="text-[#5e6bfa]">
+                              Resume
+                            </button>
+                          )}
+                          {(c.status === "sending" || c.status === "in_progress" || c.status === "paused" || c.status === "scheduled") && (
+                            <button type="button" onClick={() => stopCampaign(c.id)} className="text-[#6b7280]">
+                              Stop
+                            </button>
+                          )}
+                          {c.status === "failed" && (
+                            <button type="button" onClick={() => retryCampaign(c.id)} className="text-[#5e6bfa]">
+                              Retry
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
                               const dup = copyCampaign(c.id);
-                              if (dup) router.push(`/campaign/${dup.id}/edit`);
+                              if (dup) router.push(campaignEditHref(dup));
                             }}
                             className="text-[#5e6bfa] hover:text-[#4c58e8] font-medium"
                           >
@@ -480,6 +581,34 @@ export default function CampaignListPage() {
                       )}
                     </td>
                   </tr>
+                  {omni && expanded && (c.steps ?? []).map((step) => (
+                    <tr key={step.id} className="bg-[#fafbff] text-[12.5px]">
+                      <td className="py-2 pl-10 pr-3 text-[#374151]">{step.name}</td>
+                      <td className="py-2 px-3 capitalize text-[#6b7280]">{step.status.replace("_", " ")}</td>
+                      <td className="py-2 px-3">
+                        <span className="inline-flex items-center gap-1.5">
+                          <ChannelIcon type={step.channelType} className="h-3.5 w-3.5" />
+                          {step.channelType}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-[#6b7280]">
+                        {step.kind === "follow_up" ? "Follow-up" : "Primary"} · Day {step.dayOffset + 1}
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums">{step.sentCount ?? "—"}</td>
+                      <td className="py-2 px-3 text-right tabular-nums">
+                        {step.convertedCount !== null && step.sentCount
+                          ? `${((step.convertedCount / step.sentCount) * 100).toFixed(1)}%`
+                          : "—"}
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums">{step.cost ?? "—"}</td>
+                      <td className="py-2 pl-3 pr-4">
+                        <Link href={`/campaign/${c.id}`} className="text-[#5e6bfa] font-medium">
+                          Report
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                  </React.Fragment>
                 );
               })
             )}

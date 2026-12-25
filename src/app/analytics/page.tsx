@@ -4,6 +4,8 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Info, Search } from "lucide-react";
 import { useEngageLabStore } from "@/lib/engagelab-store";
+import { CHANNEL_CAPABILITIES, isOmnichannel } from "@/lib/engagelab-omni";
+import { ChannelType } from "@/lib/engagelab-types";
 
 const GRANULARITIES = ["Day", "Week", "Month", "Quarter", "Year"] as const;
 
@@ -14,17 +16,28 @@ export default function AnalyticsPage() {
   const [range, setRange] = useState<"30d" | "7d">("30d");
   const [runQuery, setRunQuery] = useState("");
   const [runStatus, setRunStatus] = useState<string>("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "single" | "omnichannel">("all");
+  const [channelFilter, setChannelFilter] = useState<"all" | ChannelType>("all");
 
   const allRuns = useMemo(() => {
-    return state.campaigns.flatMap((c) =>
-      c.runs.map((r) => ({
-        campaignId: c.id,
-        campaignCode: c.code,
-        campaignName: c.name,
-        ...r,
-      }))
-    );
-  }, [state.campaigns]);
+    return state.campaigns
+      .filter((c) => {
+        if (kindFilter === "single" && isOmnichannel(c)) return false;
+        if (kindFilter === "omnichannel" && !isOmnichannel(c)) return false;
+        return true;
+      })
+      .flatMap((c) =>
+        c.runs
+          .filter((r) => channelFilter === "all" || (r.channelType ?? c.channelType) === channelFilter)
+          .map((r) => ({
+            campaignId: c.id,
+            campaignCode: c.code,
+            campaignName: c.name,
+            channelType: r.channelType ?? c.channelType,
+            ...r,
+          }))
+      );
+  }, [state.campaigns, kindFilter, channelFilter]);
 
   const filteredRuns = useMemo(() => {
     return allRuns.filter((r) => {
@@ -41,9 +54,9 @@ export default function AnalyticsPage() {
   }, [allRuns, runQuery, runStatus]);
 
   const totals = useMemo(() => {
-    const messages = allRuns.reduce((s, r) => s + r.planned, 0);
     const successful = allRuns.reduce((s, r) => s + r.sent, 0);
     const failed = allRuns.reduce((s, r) => s + r.failed, 0);
+    const messages = successful + failed;
     const clicked = state.campaigns.reduce((s, c) => s + (c.clickedCount ?? 0), 0);
     const conversions = state.campaigns.reduce((s, c) => s + (c.convertedCount ?? 0), 0);
     const revenue = state.campaigns.reduce((s, c) => s + c.conversionRevenue, 0);
@@ -103,6 +116,68 @@ export default function AnalyticsPage() {
             <option value="7d">Last 7 days 12-18 – 12-24</option>
           </select>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Filter by campaign type"
+          value={kindFilter}
+          onChange={(e) => setKindFilter(e.target.value as typeof kindFilter)}
+          className="rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[12.5px]"
+        >
+          <option value="all">All campaign types</option>
+          <option value="single">Single-channel</option>
+          <option value="omnichannel">Omnichannel</option>
+        </select>
+        <select
+          aria-label="Filter by channel type"
+          value={channelFilter}
+          onChange={(e) => setChannelFilter(e.target.value as typeof channelFilter)}
+          className="rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[12.5px]"
+        >
+          <option value="all">All channels</option>
+          <option value="Telegram Bot">Telegram Bot</option>
+          <option value="Email">Email</option>
+          <option value="SMS">SMS</option>
+          <option value="WhatsApp">WhatsApp</option>
+        </select>
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-[#eceef2] bg-white">
+        <table className="w-full text-left text-[12px]">
+          <thead>
+            <tr className="bg-[#f9fafb] text-[#6b7280]">
+              <th className="py-2 px-3">Channel</th>
+              <th className="py-2 px-3">Planned</th>
+              <th className="py-2 px-3">Sent</th>
+              <th className="py-2 px-3">Delivered</th>
+              <th className="py-2 px-3">Impression</th>
+              <th className="py-2 px-3">Read</th>
+              <th className="py-2 px-3">Clicked</th>
+              <th className="py-2 px-3">Converted</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(["Telegram Bot", "Email", "SMS", "WhatsApp"] as ChannelType[]).map((type) => {
+              const cap = CHANNEL_CAPABILITIES[type];
+              return (
+                <tr key={type} className="border-t border-[#f3f4f6]">
+                  <td className="py-2 px-3">{type}</td>
+                  <td className="py-2 px-3">Supported</td>
+                  <td className="py-2 px-3">Supported</td>
+                  <td className="py-2 px-3">{cap.delivered ? "Supported" : "Not supported"}</td>
+                  <td className="py-2 px-3">{cap.impression ? "Supported" : "Not supported"}</td>
+                  <td className="py-2 px-3">{cap.read || cap.open ? "Supported" : "Not supported"}</td>
+                  <td className="py-2 px-3">Tracked links</td>
+                  <td className="py-2 px-3">Supported</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <p className="px-3 py-2 text-[11.5px] text-[#6b7280]">
+          Cross-channel totals exclude unsupported stages. Telegram delivered / impression / read are never filled with send counts.
+        </p>
       </div>
 
       {/* Tabs */}
