@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useMemo, use } from "react";
+import React, { useState, useRef, useMemo, use, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -58,6 +58,12 @@ export default function CampaignWizardPage({
   const { state, updateCampaign, submitCampaign, computeEstimate, showToast } = useEngageLabStore();
 
   const campaign = state.campaigns.find((c) => c.id === id) ?? state.campaigns.find((c) => c.status === "draft") ?? state.campaigns[0];
+
+  useEffect(() => {
+    if (campaign?.kind === "omnichannel") {
+      router.replace(`/campaign/${campaign.id}/omni`);
+    }
+  }, [campaign, router]);
 
   const [step, setStep] = useState<number>(1);
   const [editingName, setEditingName] = useState(false);
@@ -446,7 +452,9 @@ export default function CampaignWizardPage({
                     className="w-full rounded-lg border border-[#e5e7eb] bg-white px-3 py-2 text-[13px] text-[#111827] focus:border-[#5e6bfa] focus:outline-none"
                   >
                     <option value="">Select a Telegram Bot channel...</option>
-                    {state.channels.map((ch) => (
+                    {state.channels
+                      .filter((ch) => ch.channelType === "Telegram Bot")
+                      .map((ch) => (
                       <option key={ch.id} value={ch.id}>
                         {ch.name} ({ch.reachable} reachable)
                       </option>

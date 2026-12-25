@@ -3,16 +3,20 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import {
   Campaign,
+  CampaignKind,
   EngageLabState,
   IntegrationChannel,
+  OmniEstimate,
   ToastItem,
 } from "./engagelab-types";
 import { INITIAL_SEED, STORAGE_KEY } from "./engagelab-seed";
+import { computeOmniEstimate, createDefaultOmniStructure, isOmnichannel } from "./engagelab-omni";
 
 interface CreateCampaignInput {
   name: string;
   description: string;
   tags: string[];
+  kind?: CampaignKind;
 }
 
 interface EngageLabStoreContextValue {
@@ -25,10 +29,15 @@ interface EngageLabStoreContextValue {
   copyCampaign: (id: string) => Campaign | null;
   deleteCampaign: (id: string) => void;
   submitCampaign: (id: string) => Campaign | null;
+  pauseCampaign: (id: string) => void;
+  resumeCampaign: (id: string) => void;
+  stopCampaign: (id: string) => void;
+  retryCampaign: (id: string) => void;
+  cancelSchedule: (id: string) => void;
   dismissAttention: (id: string) => void;
   updateChannel: (id: string, patch: Partial<IntegrationChannel>) => void;
   addChannel: (channel: Omit<IntegrationChannel, "id" | "createdAt">) => IntegrationChannel;
-  removeChannel: (id: string) => void;
+  removeChannel: (id: string) => { ok: boolean; occupying: Campaign[] };
   setProject: (project: string) => void;
   resetDemoData: () => void;
   computeEstimate: (campaign: Campaign) => {
@@ -47,6 +56,7 @@ interface EngageLabStoreContextValue {
     estimatedDurationSec: number;
     estimatedCost: string;
   };
+  computeOmniEstimate: (campaign: Campaign, pathId?: string | null) => OmniEstimate;
 }
 
 const EngageLabStoreContext = createContext<EngageLabStoreContextValue | null>(null);
@@ -60,6 +70,27 @@ function nowTimestamp(): string {
 function generateCode(): string {
   const digits = Math.floor(10000000 + Math.random() * 89999999);
   return `CP${digits}`;
+}
+
+function nextId(campaigns: Campaign[]): string {
+  const nextNumericId =
+    Math.max(
+      204,
+      ...campaigns.map((c) => {
+        const n = parseInt(c.id, 10);
+        return Number.isNaN(n) ? 0 : n;
+      })
+    ) + 1;
+  return String(nextNumericId);
+}
+
+function occupyingCampaigns(campaigns: Campaign[], channelId: string): Campaign[] {
+  const open: Campaign["status"][] = ["draft", "scheduled", "sending", "in_progress", "paused", "needs_attention"];
+  return campaigns.filter((c) => {
+    if (!open.includes(c.status)) return false;
+    if (c.channelId === channelId) return true;
+    return (c.steps ?? []).some((s) => s.channelId === channelId);
+  });
 }
 
 export function EngageLabStoreProvider({ children }: { children: React.ReactNode }) {
@@ -103,30 +134,28 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
 
   const createCampaign = useCallback((input: CreateCampaignInput): Campaign => {
     const ts = nowTimestamp();
-    const nextNumericId =
-      Math.max(
-        170,
-        ...state.campaigns.map((c) => {
-          const n = parseInt(c.id, 10);
-          return Number.isNaN(n) ? 0 : n;
-        })
-      ) + 1;
+    const kind: CampaignKind = input.kind === "omnichannel" ? "omnichannel" : "single";
+    const defaultChannel = state.channels.find((c) => c.channelType === "Telegram Bot") ?? state.channels[0];
+    const omni = kind === "omnichannel" ? createDefaultOmniStructure(defaultChannel?.id ?? null) : null;
 
     const newCampaign: Campaign = {
-      id: String(nextNumericId),
+      id: nextId(state.campaigns),
       code: generateCode(),
       name: input.name.trim() || `Campaign ${ts}`,
       description: input.description.trim(),
       tags: input.tags,
       status: "draft",
+      kind,
+      messageType: "marketing",
+      segmentLogic: "or",
       attentionReason: "Draft, not submitted yet",
       channelType: "Telegram Bot",
-      channelId: state.channels[2]?.id ?? state.channels[0]?.id ?? null,
-      audienceMode: "followers",
-      includeSegmentIds: [],
+      channelId: defaultChannel?.id ?? null,
+      audienceMode: kind === "omnichannel" ? "segments" : "followers",
+      includeSegmentIds: kind === "omnichannel" ? ["seg-holiday"] : [],
       excludeSegmentIds: [],
       holdoutEnabled: false,
-      holdoutPercent: 20,
+      holdoutPercent: 10,
       messageHtml: "",
       mediaUrl: "",
       linkButtons: [],
@@ -135,7 +164,7 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
       protectContent: false,
       addUtmParameters: true,
       contentVersion: 1,
-      scheduleMode: "send_now",
+      scheduleMode: kind === "omnichannel" ? "scheduled" : "send_now",
       scheduledDate: "2026-12-25",
       scheduledTime: "10:00",
       timezoneMode: "org",
@@ -163,9 +192,13 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
       cost: null,
       runs: [],
       activityLog: [
-        { id: `al-${Date.now()}`, time: ts, action: "Created", operator: "julie.li@jiguang.cn", details: [] },
+        { id: `al-${Date.now()}`, time: ts, action: "Created", operator: "julie.li@jiguang.cn", details: [kind] },
       ],
       dropOffPlannedToSent: [],
+      startDate: "2026-12-25",
+      dayCount: 4,
+      paths: omni?.paths,
+      steps: omni?.steps,
     };
 
     setState((prev) => ({
@@ -212,18 +245,10 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
       const src = state.campaigns.find((c) => c.id === id);
       if (!src) return null;
       const ts = nowTimestamp();
-      const nextNumericId =
-        Math.max(
-          170,
-          ...state.campaigns.map((c) => {
-            const n = parseInt(c.id, 10);
-            return Number.isNaN(n) ? 0 : n;
-          })
-        ) + 1;
 
       const copy: Campaign = {
         ...src,
-        id: String(nextNumericId),
+        id: nextId(state.campaigns),
         code: generateCode(),
         name: `${src.name} copy`.slice(0, 64),
         status: "draft",
@@ -240,6 +265,14 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
         cost: null,
         runs: [],
         dropOffPlannedToSent: [],
+        steps: src.steps?.map((s) => ({
+          ...s,
+          status: "not_started",
+          sentCount: null,
+          clickedCount: null,
+          convertedCount: null,
+          cost: null,
+        })),
         activityLog: [
           {
             id: `al-${Date.now()}`,
@@ -332,12 +365,60 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
     [state.channels, state.segments]
   );
 
+  const computeOmni = useCallback(
+    (campaign: Campaign, pathId?: string | null) =>
+      computeOmniEstimate(campaign, state.channels, state.segments, pathId),
+    [state.channels, state.segments]
+  );
+
   const submitCampaign = useCallback(
     (id: string): Campaign | null => {
       const target = state.campaigns.find((c) => c.id === id);
       if (!target) return null;
-      const est = computeEstimate(target);
       const ts = nowTimestamp();
+
+      if (isOmnichannel(target)) {
+        const est = computeOmniEstimate(target, state.channels, state.segments);
+        const hasImmediate = (target.steps ?? []).some(
+          (s) => s.kind === "primary" && s.scheduleMode === "send_now"
+        );
+        const nextStatus: Campaign["status"] = hasImmediate ? "sending" : "scheduled";
+        const updated: Campaign = {
+          ...target,
+          status: nextStatus,
+          attentionReason: undefined,
+          updatedAt: ts,
+          plannedCount: est.plannedRecipients,
+          steps: (target.steps ?? []).map((s) => ({
+            ...s,
+            plannedCount: est.channels.find((row) => row.channelType === s.channelType)?.planned ?? s.plannedCount,
+            status: hasImmediate && s.kind === "primary" && s.dayOffset === 0 ? "sending" : "not_started",
+          })),
+          activityLog: [
+            {
+              id: `al-${Date.now()}`,
+              time: ts,
+              action: hasImmediate ? "Submitted omnichannel send" : "Confirmed omnichannel schedule",
+              operator: "julie.li@jiguang.cn",
+              details: [`planned ${est.plannedRecipients}`, `steps ${(target.steps ?? []).length}`],
+            },
+            ...target.activityLog,
+          ],
+        };
+        setState((prev) => ({
+          ...prev,
+          campaigns: prev.campaigns.map((c) => (c.id === id ? updated : c)),
+        }));
+        showToast(
+          hasImmediate
+            ? `Omnichannel campaign "${updated.name}" is sending`
+            : `Omnichannel campaign "${updated.name}" scheduled`,
+          "success"
+        );
+        return updated;
+      }
+
+      const est = computeEstimate(target);
       const isNow = target.scheduleMode === "send_now";
       const nextStatus: Campaign["status"] = isNow ? "completed" : "scheduled";
 
@@ -390,7 +471,87 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
       );
       return updated;
     },
-    [state.campaigns, computeEstimate, showToast]
+    [state.campaigns, state.channels, state.segments, computeEstimate, showToast]
+  );
+
+  const patchStatus = useCallback(
+    (id: string, status: Campaign["status"], action: string, extra?: Partial<Campaign>) => {
+      const ts = nowTimestamp();
+      setState((prev) => ({
+        ...prev,
+        campaigns: prev.campaigns.map((c) => {
+          if (c.id !== id) return c;
+          return {
+            ...c,
+            ...extra,
+            status,
+            updatedAt: ts,
+            activityLog: [
+              {
+                id: `al-${Date.now()}`,
+                time: ts,
+                action,
+                operator: "julie.li@jiguang.cn",
+                details: [],
+              },
+              ...c.activityLog,
+            ],
+          };
+        }),
+      }));
+    },
+    []
+  );
+
+  const pauseCampaign = useCallback(
+    (id: string) => {
+      patchStatus(id, "paused", "Paused campaign");
+      showToast("Campaign paused");
+    },
+    [patchStatus, showToast]
+  );
+
+  const resumeCampaign = useCallback(
+    (id: string) => {
+      const target = state.campaigns.find((c) => c.id === id);
+      const next: Campaign["status"] =
+        target && isOmnichannel(target) && (target.steps ?? []).some((s) => s.status === "not_started")
+          ? "in_progress"
+          : "sending";
+      patchStatus(id, next, "Resumed campaign");
+      showToast("Campaign resumed", "success");
+    },
+    [patchStatus, showToast, state.campaigns]
+  );
+
+  const stopCampaign = useCallback(
+    (id: string) => {
+      const target = state.campaigns.find((c) => c.id === id);
+      patchStatus(id, "stopped", "Stopped campaign", {
+        stoppedPercent: target?.sentCount && target.plannedCount ? Math.round((target.sentCount / target.plannedCount) * 100) : 0,
+        steps: target?.steps?.map((s) =>
+          s.status === "completed" ? s : { ...s, status: "stopped" }
+        ),
+      });
+      showToast("Campaign stopped");
+    },
+    [patchStatus, showToast, state.campaigns]
+  );
+
+  const retryCampaign = useCallback(
+    (id: string) => {
+      patchStatus(id, "sending", "Retried failed send");
+      showToast("Retry started for unsent recipients", "success");
+    },
+    [patchStatus, showToast]
+  );
+
+  const cancelSchedule = useCallback(
+    (id: string) => {
+      patchStatus(id, "draft", "Schedule cancelled", { attentionReason: "Draft, not submitted yet" });
+      showToast("Schedule cancelled");
+    },
+    [patchStatus, showToast]
   );
 
   const dismissAttention = useCallback((id: string) => {
@@ -431,13 +592,19 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
 
   const removeChannel = useCallback(
     (id: string) => {
+      const occupying = occupyingCampaigns(state.campaigns, id);
+      if (occupying.length > 0) {
+        showToast("Cannot disable channel: unfinished campaigns still use it (46109)", "error");
+        return { ok: false, occupying };
+      }
       setState((prev) => ({
         ...prev,
         channels: prev.channels.filter((ch) => ch.id !== id),
       }));
       showToast("Channel removed");
+      return { ok: true, occupying: [] };
     },
-    [showToast]
+    [showToast, state.campaigns]
   );
 
   const setProject = useCallback(
@@ -451,6 +618,7 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
   const resetDemoData = useCallback(() => {
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem("engagelab-campaign-clone-v1");
     } catch {
       // ignore
     }
@@ -470,6 +638,11 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
         copyCampaign,
         deleteCampaign,
         submitCampaign,
+        pauseCampaign,
+        resumeCampaign,
+        stopCampaign,
+        retryCampaign,
+        cancelSchedule,
         dismissAttention,
         updateChannel,
         addChannel,
@@ -477,10 +650,10 @@ export function EngageLabStoreProvider({ children }: { children: React.ReactNode
         setProject,
         resetDemoData,
         computeEstimate,
+        computeOmniEstimate: computeOmni,
       }}
     >
       {children}
-      {/* Global Toast Stack */}
       <div className="fixed top-4 right-5 z-[100] flex flex-col gap-2 pointer-events-none">
         {toasts.map((t) => (
           <div

@@ -6,17 +6,30 @@ import { Plus, Search, ChevronLeft, ChevronRight, Info } from "lucide-react";
 import { useEngageLabStore } from "@/lib/engagelab-store";
 import { CreateCampaignDrawer } from "@/components/create-campaign-drawer";
 import { Campaign, CampaignStatus, ScheduleMode } from "@/lib/engagelab-types";
+import { campaignEditHref, isOmnichannel, stepDate } from "@/lib/engagelab-omni";
 
 type CalendarView = "Day" | "Week" | "Month" | "Year";
 
 const STATUS_CHIP_COLORS: Record<CampaignStatus, string> = {
   completed: "bg-[#ecfdf3] text-[#15803d] border-l-[#16a34a]",
   scheduled: "bg-[#eef0ff] text-[#4c58e8] border-l-[#5e6bfa]",
+  sending: "bg-[#eef0ff] text-[#4c58e8] border-l-[#5e6bfa]",
   in_progress: "bg-[#eff6ff] text-[#1d4ed8] border-l-[#2563eb]",
+  paused: "bg-[#fffbeb] text-[#b45309] border-l-[#f59e0b]",
+  failed: "bg-[#fef2f2] text-[#b91c1c] border-l-[#ef4444]",
   stopped: "bg-[#f3f4f6] text-[#4b5563] border-l-[#9ca3af]",
   draft: "bg-[#f9fafb] text-[#6b7280] border-l-[#d1d5db]",
   needs_attention: "bg-[#fffbeb] text-[#b45309] border-l-[#f59e0b]",
 };
+
+interface CalendarEvent {
+  key: string;
+  campaign: Campaign;
+  dateStr: string;
+  time: string;
+  label: string;
+  href: string;
+}
 
 export default function CalendarPage() {
   const { state } = useEngageLabStore();
@@ -35,19 +48,47 @@ export default function CalendarPage() {
     return state.campaigns.filter((c) => {
       if (search.trim() && !c.name.toLowerCase().includes(search.trim().toLowerCase())) return false;
       if (statusFilter !== "all" && c.status !== statusFilter) return false;
-      if (channelFilter !== "all" && c.channelId !== channelFilter) return false;
+      if (channelFilter !== "all") {
+        const used = isOmnichannel(c)
+          ? (c.steps ?? []).some((s) => s.channelId === channelFilter)
+          : c.channelId === channelFilter;
+        if (!used) return false;
+      }
       if (modeFilter !== "all" && c.scheduleMode !== modeFilter) return false;
       return true;
     });
   }, [state.campaigns, search, statusFilter, channelFilter, modeFilter]);
 
-  const campaignsByDate = useMemo(() => {
-    const map = new Map<string, Campaign[]>();
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, CalendarEvent[]>();
+    const push = (event: CalendarEvent) => {
+      const list = map.get(event.dateStr) ?? [];
+      list.push(event);
+      map.set(event.dateStr, list);
+    };
     for (const c of filteredCampaigns) {
-      const dateKey = c.scheduledDate || c.createdAt.slice(0, 10);
-      const list = map.get(dateKey) ?? [];
-      list.push(c);
-      map.set(dateKey, list);
+      const href = c.status === "draft" ? campaignEditHref(c) : `/campaign/${c.id}`;
+      if (isOmnichannel(c) && (c.steps ?? []).length > 0) {
+        for (const step of c.steps ?? []) {
+          push({
+            key: `${c.id}-${step.id}`,
+            campaign: c,
+            dateStr: stepDate(c, step),
+            time: step.scheduledTime,
+            label: `${c.name} · ${step.kind === "follow_up" ? "Follow-up" : "Primary"} · ${step.name}`,
+            href,
+          });
+        }
+      } else {
+        push({
+          key: c.id,
+          campaign: c,
+          dateStr: c.scheduledDate || c.createdAt.slice(0, 10),
+          time: c.scheduledTime,
+          label: c.name,
+          href,
+        });
+      }
     }
     return map;
   }, [filteredCampaigns]);
@@ -247,7 +288,7 @@ export default function CalendarPage() {
 
             <div className="grid grid-cols-7 divide-x divide-y divide-[#f0f1f5]">
               {monthCells.map((cell) => {
-                const items = campaignsByDate.get(cell.dateStr) ?? [];
+                const items = eventsByDate.get(cell.dateStr) ?? [];
                 const isToday = cell.dateStr === "2026-12-24";
                 return (
                   <div
@@ -274,16 +315,16 @@ export default function CalendarPage() {
                     </div>
 
                     <div className="space-y-1">
-                      {items.slice(0, 3).map((c) => (
+                      {items.slice(0, 3).map((ev) => (
                         <Link
-                          key={c.id}
-                          href={c.status === "draft" ? `/campaign/${c.id}/edit` : `/campaign/${c.id}`}
+                          key={ev.key}
+                          href={ev.href}
                           className={`block truncate rounded px-1.5 py-0.5 text-[11px] border-l-2 hover:opacity-85 transition-opacity ${
-                            STATUS_CHIP_COLORS[c.status]
+                            STATUS_CHIP_COLORS[ev.campaign.status]
                           }`}
                         >
-                          <span className="font-semibold mr-1 tabular-nums">{c.scheduledTime}</span>
-                          <span>{c.name}</span>
+                          <span className="font-semibold mr-1 tabular-nums">{ev.time}</span>
+                          <span>{ev.label}</span>
                         </Link>
                       ))}
                       {items.length > 3 && (
@@ -311,7 +352,7 @@ export default function CalendarPage() {
           <div className="grid grid-cols-7 divide-x divide-[#f0f1f5] min-h-[380px]">
             {[20, 21, 22, 23, 24, 25, 26].map((dayNum, idx) => {
               const dateStr = `2026-12-${String(dayNum).padStart(2, "0")}`;
-              const items = campaignsByDate.get(dateStr) ?? [];
+              const items = eventsByDate.get(dateStr) ?? [];
               const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
               return (
                 <div
@@ -326,14 +367,14 @@ export default function CalendarPage() {
                     {items.length === 0 ? (
                       <div className="text-[11px] text-[#9ca3af]">No campaigns</div>
                     ) : (
-                      items.map((c) => (
+                      items.map((ev) => (
                         <Link
-                          key={c.id}
-                          href={c.status === "draft" ? `/campaign/${c.id}/edit` : `/campaign/${c.id}`}
-                          className={`block rounded p-1.5 text-[11.5px] border-l-2 ${STATUS_CHIP_COLORS[c.status]}`}
+                          key={ev.key}
+                          href={ev.href}
+                          className={`block rounded p-1.5 text-[11.5px] border-l-2 ${STATUS_CHIP_COLORS[ev.campaign.status]}`}
                         >
-                          <div className="font-semibold tabular-nums">{c.scheduledTime}</div>
-                          <div className="truncate">{c.name}</div>
+                          <div className="font-semibold tabular-nums">{ev.time}</div>
+                          <div className="truncate">{ev.label}</div>
                         </Link>
                       ))
                     )}
@@ -351,20 +392,20 @@ export default function CalendarPage() {
               {year}-{String(month + 1).padStart(2, "0")}-{String(selectedDay).padStart(2, "0")}
             </div>
             <div className="space-y-2">
-              {(campaignsByDate.get(`${year}-${String(month + 1).padStart(2, "0")}-${String(selectedDay).padStart(2, "0")}`) ?? []).map((c) => (
+              {(eventsByDate.get(`${year}-${String(month + 1).padStart(2, "0")}-${String(selectedDay).padStart(2, "0")}`) ?? []).map((ev) => (
                 <Link
-                  key={c.id}
-                  href={c.status === "draft" ? `/campaign/${c.id}/edit` : `/campaign/${c.id}`}
-                  className={`flex items-center justify-between rounded-lg p-3 border-l-4 ${STATUS_CHIP_COLORS[c.status]}`}
+                  key={ev.key}
+                  href={ev.href}
+                  className={`flex items-center justify-between rounded-lg p-3 border-l-4 ${STATUS_CHIP_COLORS[ev.campaign.status]}`}
                 >
                   <div>
-                    <div className="text-[13px] font-semibold">{c.name}</div>
-                    <div className="text-[11.5px] opacity-80">{c.code} · {c.scheduledTime}</div>
+                    <div className="text-[13px] font-semibold">{ev.label}</div>
+                    <div className="text-[11.5px] opacity-80">{ev.campaign.code} · {ev.time}</div>
                   </div>
-                  <span className="text-[12px] font-medium capitalize">{c.status}</span>
+                  <span className="text-[12px] font-medium capitalize">{ev.campaign.status}</span>
                 </Link>
               ))}
-              {(campaignsByDate.get(`${year}-${String(month + 1).padStart(2, "0")}-${String(selectedDay).padStart(2, "0")}`) ?? []).length === 0 && (
+              {(eventsByDate.get(`${year}-${String(month + 1).padStart(2, "0")}-${String(selectedDay).padStart(2, "0")}`) ?? []).length === 0 && (
                 <div className="py-12 text-center text-[13px] text-[#9ca3af]">
                   No campaigns scheduled for this day.
                 </div>

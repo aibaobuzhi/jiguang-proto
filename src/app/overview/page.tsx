@@ -4,7 +4,8 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Send, AlertTriangle, Info, Pencil } from "lucide-react";
 import { useEngageLabStore } from "@/lib/engagelab-store";
-import { TelegramIcon } from "@/components/status-badge";
+import { ChannelIcon, CampaignKindBadge } from "@/components/channel-icons";
+import { campaignEditHref, isOmnichannel } from "@/lib/engagelab-omni";
 
 const GRANULARITIES = ["Day", "Week", "Month", "Quarter", "Year"] as const;
 
@@ -18,14 +19,16 @@ export default function OverviewPage() {
     return state.campaigns
       .filter(
         (c) =>
-          (c.status === "draft" || c.status === "needs_attention") &&
+          (c.status === "draft" || c.status === "needs_attention" || c.status === "failed" || c.status === "paused") &&
           !state.dismissedAttentionIds.includes(c.id)
       )
       .slice(0, 4);
   }, [state.campaigns, state.dismissedAttentionIds]);
 
   const upcomingItems = useMemo(() => {
-    return state.campaigns.filter((c) => c.status === "scheduled" || c.status === "in_progress");
+    return state.campaigns.filter(
+      (c) => c.status === "scheduled" || c.status === "in_progress" || c.status === "sending"
+    );
   }, [state.campaigns]);
 
   const totals = useMemo(() => {
@@ -98,12 +101,15 @@ export default function OverviewPage() {
                 >
                   <div className="min-w-0">
                     <div className="font-medium text-[#111827] truncate">{c.name}</div>
-                    <div className="text-[11px] text-[#6b7280]">
-                      {c.scheduleMode === "recurring" ? `Recurring · ${c.recurringFrequency}` : "Scheduled"} · {c.scheduledDate} {c.scheduledTime}
+                    <div className="text-[11px] text-[#6b7280] flex items-center gap-1.5">
+                      <CampaignKindBadge kind={c.kind} />
+                      {isOmnichannel(c)
+                        ? `${(c.steps ?? []).find((s) => s.status !== "completed")?.name ?? "Next step"} · ${c.scheduledDate}`
+                        : `${c.scheduleMode === "recurring" ? `Recurring · ${c.recurringFrequency}` : "Scheduled"} · ${c.scheduledDate} ${c.scheduledTime}`}
                     </div>
                   </div>
                   <span className="rounded-full bg-[#eef0ff] px-2 py-0.5 text-[11px] font-medium text-[#5e6bfa] shrink-0 ml-2">
-                    Scheduled
+                    {c.status === "sending" ? "Sending" : c.status === "in_progress" ? "In progress" : "Scheduled"}
                   </span>
                 </Link>
               ))}
@@ -147,7 +153,7 @@ export default function OverviewPage() {
                   </div>
                   <div className="flex items-center gap-3 text-[12px] shrink-0">
                     <Link
-                      href={`/campaign/${item.id}/edit`}
+                      href={campaignEditHref(item)}
                       className="font-medium text-[#5e6bfa] hover:underline"
                     >
                       Resolve
@@ -368,25 +374,52 @@ export default function OverviewPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#f3f4f6] text-[13px]">
-              <tr>
-                <td className="py-3 px-4">
-                  <span className="inline-flex items-center gap-2 font-medium text-[#111827]">
-                    <TelegramIcon className="h-4 w-4" />
-                    Telegram Bot
-                  </span>
-                </td>
-                <td className="py-3 px-3 text-right tabular-nums">{totals.messagesSent.toLocaleString()}</td>
-                <td className="py-3 px-3 text-right tabular-nums">$0.00</td>
-                <td className="py-3 px-3 text-right tabular-nums">{totals.conversions}</td>
-                <td className="py-3 px-3 text-right tabular-nums">
-                  {totals.messagesSent > 0 ? `${((totals.conversions / totals.messagesSent) * 100).toFixed(2)}%` : "—"}
-                </td>
-                <td className="py-3 px-3 text-right tabular-nums">—</td>
-                <td className="py-3 px-3 text-right tabular-nums">
-                  ${totals.revenue.toFixed(2)}
-                </td>
-                <td className="py-3 px-4 text-right tabular-nums">—</td>
-              </tr>
+              {["Telegram Bot", "Email", "SMS", "WhatsApp"].map((type) => {
+                const sent = state.campaigns.reduce((sum, c) => {
+                  if (isOmnichannel(c)) {
+                    return sum + (c.steps ?? []).filter((s) => s.channelType === type).reduce((n, s) => n + (s.sentCount ?? 0), 0);
+                  }
+                  return type === "Telegram Bot" ? sum + (c.sentCount ?? 0) : sum;
+                }, 0);
+                const conv = state.campaigns.reduce((sum, c) => {
+                  if (isOmnichannel(c)) {
+                    return sum + (c.steps ?? []).filter((s) => s.channelType === type).reduce((n, s) => n + (s.convertedCount ?? 0), 0);
+                  }
+                  return type === "Telegram Bot" ? sum + (c.convertedCount ?? 0) : sum;
+                }, 0);
+                const revenue = state.campaigns.reduce((sum, c) => {
+                  if (isOmnichannel(c)) {
+                    const stepConv = (c.steps ?? []).reduce((n, s) => n + (s.convertedCount ?? 0), 0);
+                    const channelConv = (c.steps ?? [])
+                      .filter((s) => s.channelType === type)
+                      .reduce((n, s) => n + (s.convertedCount ?? 0), 0);
+                    if (stepConv === 0) return sum;
+                    return sum + (c.conversionRevenue * channelConv) / stepConv;
+                  }
+                  return type === "Telegram Bot" ? sum + c.conversionRevenue : sum;
+                }, 0);
+                return (
+                  <tr key={type}>
+                    <td className="py-3 px-4">
+                      <span className="inline-flex items-center gap-2 font-medium text-[#111827]">
+                        <ChannelIcon type={type} className="h-4 w-4" />
+                        {type}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-right tabular-nums">{sent.toLocaleString()}</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{type === "Telegram Bot" ? "$0.00" : "See report"}</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{conv.toLocaleString()}</td>
+                    <td className="py-3 px-3 text-right tabular-nums">
+                      {sent > 0 ? `${((conv / sent) * 100).toFixed(2)}%` : "—"}
+                    </td>
+                    <td className="py-3 px-3 text-right tabular-nums">—</td>
+                    <td className="py-3 px-3 text-right tabular-nums">
+                      ${revenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                    <td className="py-3 px-4 text-right tabular-nums">—</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -419,14 +452,14 @@ export default function OverviewPage() {
             </Link>
           </div>
           <div className="space-y-2">
-            {state.channels.slice(0, 4).map((ch) => (
+            {state.channels.slice(0, 8).map((ch) => (
               <div key={ch.id} className="flex items-center justify-between text-[12.5px] py-1">
                 <span className="inline-flex items-center gap-2 font-medium text-[#111827]">
-                  <TelegramIcon className="h-4 w-4" />
+                  <ChannelIcon type={ch.channelType} className="h-4 w-4" />
                   {ch.name}
                 </span>
                 <div className="flex items-center gap-3 text-[12px]">
-                  <span className="text-[#6b7280] tabular-nums">{ch.reachable} reachable</span>
+                  <span className="text-[#6b7280] tabular-nums">{ch.reachable.toLocaleString()} reachable</span>
                   <span className="inline-flex items-center gap-1 text-[#16a34a]">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#16a34a]" />
                     {ch.health}

@@ -42,6 +42,7 @@ function CreateCampaignDrawerForm({
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
+  const [kind, setKind] = useState<"single" | "omnichannel">("single");
 
   const handleTagKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
@@ -57,12 +58,16 @@ function CreateCampaignDrawerForm({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const created = createCampaign({ name, description, tags });
+    const created = createCampaign({ name, description, tags, kind });
     if (defaultDate) {
-      updateCampaign(created.id, { scheduleMode: "scheduled", scheduledDate: defaultDate });
+      updateCampaign(created.id, {
+        scheduleMode: "scheduled",
+        scheduledDate: defaultDate,
+        startDate: defaultDate,
+      });
     }
     onClose();
-    router.push(`/campaign/${created.id}/edit`);
+    router.push(kind === "omnichannel" ? `/campaign/${created.id}/omni` : `/campaign/${created.id}/edit`);
   };
 
   return (
@@ -113,38 +118,55 @@ function CreateCampaignDrawerForm({
               Campaign type <span className="text-red-500">*</span>
             </label>
             <div className="grid grid-cols-2 gap-3">
-              {/* Single send */}
-              <div className="relative rounded-xl border-[1.5px] border-[#5e6bfa] bg-[#fafbff] p-3.5 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setKind("single")}
+                className={`relative rounded-xl p-3.5 text-left cursor-pointer ${
+                  kind === "single"
+                    ? "border-[1.5px] border-[#5e6bfa] bg-[#fafbff]"
+                    : "border border-[#e5e7eb] bg-white"
+                }`}
+              >
                 <div className="flex items-start justify-between mb-2">
                   <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#eef0ff] text-[#5e6bfa]">
                     <Send className="h-3.5 w-3.5" />
                   </div>
-                  <div className="flex h-4 w-4 items-center justify-center rounded-full border-[4.5px] border-[#5e6bfa] bg-white" />
+                  <div
+                    className={`flex h-4 w-4 items-center justify-center rounded-full bg-white ${
+                      kind === "single" ? "border-[4.5px] border-[#5e6bfa]" : "border border-[#d1d5db]"
+                    }`}
+                  />
                 </div>
-                <div className="text-[13px] font-semibold text-[#111827]">Single send</div>
+                <div className="text-[13px] font-semibold text-[#111827]">Single-channel</div>
                 <p className="mt-1 text-[11.5px] leading-[1.45] text-[#6b7280]">
-                  Send <strong className="text-[#374151]">a one-time message</strong> to your audience — now, scheduled or recurring
+                  Send <strong className="text-[#374151]">one channel</strong> with the 5-step wizard — now, scheduled or recurring
                 </p>
-              </div>
+              </button>
 
-              {/* Series (Coming soon) */}
-              <div className="relative rounded-xl border border-[#e5e7eb] bg-[#fafafa] p-3.5 opacity-65 cursor-not-allowed">
+              <button
+                type="button"
+                onClick={() => setKind("omnichannel")}
+                className={`relative rounded-xl p-3.5 text-left cursor-pointer ${
+                  kind === "omnichannel"
+                    ? "border-[1.5px] border-[#5e6bfa] bg-[#fafbff]"
+                    : "border border-[#e5e7eb] bg-white"
+                }`}
+              >
                 <div className="flex items-start justify-between mb-2">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#fef3c7] text-[#d97706]">
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#eef0ff] text-[#5e6bfa]">
                     <GitFork className="h-3.5 w-3.5" />
                   </div>
-                  <div className="flex h-4 w-4 items-center justify-center rounded-full border border-[#d1d5db] bg-white" />
+                  <div
+                    className={`flex h-4 w-4 items-center justify-center rounded-full bg-white ${
+                      kind === "omnichannel" ? "border-[4.5px] border-[#5e6bfa]" : "border border-[#d1d5db]"
+                    }`}
+                  />
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[13px] font-semibold text-[#374151]">Series</span>
-                  <span className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-[10px] font-medium text-[#6b7280]">
-                    Coming soon
-                  </span>
-                </div>
+                <div className="text-[13px] font-semibold text-[#111827]">Omnichannel / Follow-up</div>
                 <p className="mt-1 text-[11.5px] leading-[1.45] text-[#6b7280]">
-                  Send <strong className="text-[#4b5563]">a series of messages</strong> to your audience, with follow-ups triggered by engagement
+                  Orchestrate <strong className="text-[#4b5563]">paths, channels and follow-ups</strong> on a timeline canvas
                 </p>
-              </div>
+              </button>
             </div>
 
             {/* Fan-out visual diagram */}

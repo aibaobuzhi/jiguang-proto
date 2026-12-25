@@ -7,6 +7,9 @@ import { ArrowLeft, Pencil, Copy, Info, Check } from "lucide-react";
 import { useEngageLabStore } from "@/lib/engagelab-store";
 import { CampaignStatusBadge } from "@/components/status-badge";
 import { TelegramPreview } from "@/components/telegram-preview";
+import { campaignEditHref, isOmnichannel, CHANNEL_CAPABILITIES } from "@/lib/engagelab-omni";
+import { CampaignKindBadge, ChannelIcon } from "@/components/channel-icons";
+import { ChannelPreview } from "@/components/channel-previews";
 
 type DetailTab = "report" | "configuration" | "activity";
 type DropOffStage = "planned_sent" | "sent_delivered" | "delivered_clicked" | "clicked_converted";
@@ -27,6 +30,7 @@ export default function CampaignDetailPage({
   const [dropOffStage, setDropOffStage] = useState<DropOffStage>("planned_sent");
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(campaign?.name ?? "");
+  const [reportView, setReportView] = useState<"summary" | "step" | "channel">("summary");
 
   if (!campaign) {
     return (
@@ -66,7 +70,7 @@ export default function CampaignDetailPage({
 
   const handleCopyCampaign = () => {
     const dup = copyCampaign(campaign.id);
-    if (dup) router.push(`/campaign/${dup.id}/edit`);
+    if (dup) router.push(campaignEditHref(dup));
   };
 
   const handleCopyCode = () => {
@@ -188,6 +192,7 @@ export default function CampaignDetailPage({
 
           <div className="flex flex-wrap items-center gap-2 pl-7 mt-1 text-[12px] text-[#9ca3af]">
             <CampaignStatusBadge status={campaign.status} stoppedPercent={campaign.stoppedPercent} />
+            <CampaignKindBadge kind={campaign.kind} />
             <span>·</span>
             <button
               type="button"
@@ -258,6 +263,137 @@ export default function CampaignDetailPage({
       {/* TAB 1: REPORT */}
       {tab === "report" && (
         <div className="space-y-5">
+          {isOmnichannel(campaign) && (
+            <div className="space-y-4">
+              <div className="inline-flex rounded-lg bg-[#f3f4f6] p-0.5 text-[12px]">
+                {(
+                  [
+                    { key: "summary", label: "Overall" },
+                    { key: "step", label: "By step" },
+                    { key: "channel", label: "By channel" },
+                  ] as const
+                ).map((v) => (
+                  <button
+                    key={v.key}
+                    type="button"
+                    onClick={() => setReportView(v.key)}
+                    className={`rounded-md px-2.5 py-1 ${
+                      reportView === v.key ? "bg-white font-medium text-[#111827] shadow-2xs" : "text-[#6b7280]"
+                    }`}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+
+              {campaign.trackConversions && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="rounded-xl border border-[#eceef2] p-4">
+                    <div className="text-[12px] text-[#6b7280]">Deduped conversions</div>
+                    <div className="mt-1 text-[20px] font-bold">{campaign.convertedCount ?? 0}</div>
+                    <div className="text-[11px] text-[#9ca3af]">Last-touch by step · counted once per user</div>
+                  </div>
+                  <div className="rounded-xl border border-[#eceef2] p-4">
+                    <div className="text-[12px] text-[#6b7280]">Incremental conversions</div>
+                    <div className="mt-1 text-[20px] font-bold">{campaign.incrementalConversions ?? "—"}</div>
+                    <div className="text-[11px] text-[#9ca3af]">
+                      {campaign.significanceP !== null && campaign.significanceP !== undefined
+                        ? campaign.significanceP < 0.05
+                          ? `Significant · p=${campaign.significanceP}`
+                          : `Not significant · p=${campaign.significanceP}`
+                        : campaign.holdoutEnabled
+                        ? "Holdout comparison"
+                        : "No holdout"}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#eceef2] p-4">
+                    <div className="text-[12px] text-[#6b7280]">Holdout users</div>
+                    <div className="mt-1 text-[20px] font-bold">{(campaign.holdoutCount ?? 0).toLocaleString()}</div>
+                    <div className="text-[11px] text-[#9ca3af]">Same users stay in holdout on every step</div>
+                  </div>
+                  <div className="rounded-xl border border-[#eceef2] p-4">
+                    <div className="text-[12px] text-[#6b7280]">Revenue</div>
+                    <div className="mt-1 text-[20px] font-bold">
+                      ${campaign.conversionRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {(reportView === "step" || reportView === "summary") && (
+                <div className="overflow-x-auto rounded-xl border border-[#eceef2]">
+                  <table className="w-full text-left text-[12.5px]">
+                    <thead>
+                      <tr className="bg-[#f9fafb] text-[#6b7280]">
+                        <th className="py-2 px-3">Step</th>
+                        <th className="py-2 px-3">Channel</th>
+                        <th className="py-2 px-3 text-right">Planned</th>
+                        <th className="py-2 px-3 text-right">Sent</th>
+                        <th className="py-2 px-3 text-right">Clicked</th>
+                        <th className="py-2 px-3 text-right">Converted</th>
+                        <th className="py-2 px-3 text-right">Cost</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(campaign.steps ?? []).map((step) => (
+                        <tr key={step.id} className="border-t border-[#f3f4f6]">
+                          <td className="py-2 px-3">{step.name}</td>
+                          <td className="py-2 px-3">
+                            <span className="inline-flex items-center gap-1.5">
+                              <ChannelIcon type={step.channelType} className="h-3.5 w-3.5" />
+                              {step.channelType}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-right">{step.plannedCount.toLocaleString()}</td>
+                          <td className="py-2 px-3 text-right">{step.sentCount?.toLocaleString() ?? "—"}</td>
+                          <td className="py-2 px-3 text-right">{step.clickedCount?.toLocaleString() ?? "—"}</td>
+                          <td className="py-2 px-3 text-right">{step.convertedCount?.toLocaleString() ?? "—"}</td>
+                          <td className="py-2 px-3 text-right">{step.cost ?? "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {reportView === "channel" && (
+                <div className="overflow-x-auto rounded-xl border border-[#eceef2]">
+                  <table className="w-full text-left text-[12.5px]">
+                    <thead>
+                      <tr className="bg-[#f9fafb] text-[#6b7280]">
+                        <th className="py-2 px-3">Channel</th>
+                        <th className="py-2 px-3">Delivered</th>
+                        <th className="py-2 px-3">Read / open</th>
+                        <th className="py-2 px-3 text-right">Sent</th>
+                        <th className="py-2 px-3 text-right">Clicked</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Array.from(new Set((campaign.steps ?? []).map((s) => s.channelType))).map((type) => {
+                        const rows = (campaign.steps ?? []).filter((s) => s.channelType === type);
+                        const sent = rows.reduce((n, s) => n + (s.sentCount ?? 0), 0);
+                        const clicked = rows.reduce((n, s) => n + (s.clickedCount ?? 0), 0);
+                        const cap = CHANNEL_CAPABILITIES[type];
+                        return (
+                          <tr key={type} className="border-t border-[#f3f4f6]">
+                            <td className="py-2 px-3">{type}</td>
+                            <td className="py-2 px-3">{cap.delivered ? "Supported" : "Not supported"}</td>
+                            <td className="py-2 px-3">{cap.read || cap.open ? "Supported" : "Not supported"}</td>
+                            <td className="py-2 px-3 text-right">{sent.toLocaleString()}</td>
+                            <td className="py-2 px-3 text-right">{clicked.toLocaleString()}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  <p className="px-3 py-2 text-[11.5px] text-[#6b7280]">
+                    Telegram Bot does not report delivered, impression or read. Those stages stay “Not supported” and are never filled with send counts.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           {!campaign.trackConversions && (
             <div className="flex items-center gap-2 rounded-xl border border-[#eceef2] bg-white px-4 py-3 text-[12.5px] text-[#4b5563]">
               <Info className="h-4 w-4 text-[#6b7280] shrink-0" />
@@ -666,15 +802,22 @@ export default function CampaignDetailPage({
             </div>
 
             <div className="flex justify-center mb-4">
-              <TelegramPreview
-                botName={channel?.name ?? "QA-Campaign-4"}
-                avatarLetter={channel?.avatarLetter ?? "Q"}
-                avatarColor={channel?.avatarColor ?? "#14b8a6"}
-                messageHtml={campaign.messageHtml}
-                mediaUrl={campaign.mediaUrl}
-                linkButtons={campaign.linkButtons}
-                timestamp="18:48"
-              />
+              {isOmnichannel(campaign) && campaign.steps?.[0] ? (
+                <ChannelPreview
+                  step={campaign.steps[0]}
+                  accountName={state.channels.find((ch) => ch.id === campaign.steps?.[0]?.channelId)?.name ?? "Channel"}
+                />
+              ) : (
+                <TelegramPreview
+                  botName={channel?.name ?? "QA-Campaign-4"}
+                  avatarLetter={channel?.avatarLetter ?? "Q"}
+                  avatarColor={channel?.avatarColor ?? "#14b8a6"}
+                  messageHtml={campaign.messageHtml}
+                  mediaUrl={campaign.mediaUrl}
+                  linkButtons={campaign.linkButtons}
+                  timestamp="18:48"
+                />
+              )}
             </div>
 
             <dl className="space-y-2 pt-3 border-t border-[#f3f4f6] text-[12.5px]">
